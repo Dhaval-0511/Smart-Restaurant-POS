@@ -129,57 +129,69 @@ export const orderSlice = (set, get) => ({
       return { ...l, productDiscount: undefined };
     });
 
-    // ── Step 2: evaluate order-level discount ──────────────────
+    // ── Step 2: evaluate Order-level auto promotion + manual Coupon (STACKABLE) ──
     const baseForOrderDisc = subtotal;
-    let orderDiscount = 0;
-    let discountLabel;
+    const totalQty = o.lines.reduce((sum, l) => sum + (Number(l.qty) || 0), 0);
+
+    let promoDiscount = 0;
+    let promoLabel = null;
     let appliedPromoId = null;
 
-    const applyDisc = (kind, val, label, promoId = null) => {
-      const amt = kind === "percent" ? (baseForOrderDisc * val) / 100 : val;
-      orderDiscount = amt;
-      discountLabel = label;
-      appliedPromoId = promoId;
-    };
-
-    if (couponCode) {
-      // Manual coupon code entry
-      const c = s.coupons.find(
-        (x) => x.active && x.type === "Coupon" && x.code?.toUpperCase() === couponCode.toUpperCase()
-      );
-      if (c) {
-        applyDisc(
-          c.discountKind,
-          c.discountValue,
-          `${c.code} (${c.discountKind === "percent" ? c.discountValue + "%" : "₹" + c.discountValue})`,
-          c.id
-        );
-      }
-    } else if (autoPromoId) {
-      // Manually selected promo from the popup
+    if (autoPromoId) {
       const c = s.coupons.find((x) => x.id === autoPromoId && x.active);
-      if (c) applyDisc(c.discountKind, c.discountValue, `${c.name}`, c.id);
+      if (c) {
+        promoDiscount = c.discountKind === "percent" ? (baseForOrderDisc * c.discountValue) / 100 : c.discountValue;
+        promoLabel = c.name;
+        appliedPromoId = c.id;
+      }
     } else {
-      // Auto-evaluate Order-level promotions
       const validPromos = s.coupons.filter(
-        (c) => c.active && c.type === "Promotion" && c.apply === "Order" && (c.minOrderAmount ?? 0) <= baseForOrderDisc
+        (c) =>
+          c.active &&
+          c.type === "Promotion" &&
+          c.apply === "Order" &&
+          (c.minOrderAmount ?? 0) <= baseForOrderDisc &&
+          (!c.minQty || c.minQty <= totalQty)
       );
 
       if (validPromos.length > 0) {
-        // Pick highest discount
         const best = validPromos.reduce((prev, curr) => {
           const pAmt = prev.discountKind === "percent" ? (baseForOrderDisc * prev.discountValue) / 100 : prev.discountValue;
           const cAmt = curr.discountKind === "percent" ? (baseForOrderDisc * curr.discountValue) / 100 : curr.discountValue;
           return cAmt > pAmt ? curr : prev;
         });
-        applyDisc(best.discountKind, best.discountValue, best.name, best.id);
+        promoDiscount = best.discountKind === "percent" ? (baseForOrderDisc * best.discountValue) / 100 : best.discountValue;
+        promoLabel = best.name;
+        appliedPromoId = best.id;
       }
     }
 
-    const discountTotal = productDiscountTotal + orderDiscount;
-    // F-3: round all money values to 2 decimal places to prevent float drift
+    // ── Step 3: stack active manual Coupon code ON TOP of promotion discount ──
+    const requestedCode = couponCode !== undefined ? couponCode : o.appliedCoupon;
+    let couponDiscount = 0;
+    let couponLabel = null;
+    let appliedCoupon = null;
+    let appliedCouponId = null;
+
+    if (requestedCode && String(requestedCode).trim()) {
+      const normalized = String(requestedCode).trim().toUpperCase();
+      const c = s.coupons.find(
+        (x) => x.active && x.type === "Coupon" && x.code?.toUpperCase() === normalized
+      );
+      if (c) {
+        couponDiscount = c.discountKind === "percent" ? (baseForOrderDisc * c.discountValue) / 100 : c.discountValue;
+        couponLabel = `${c.code} (${c.discountKind === "percent" ? c.discountValue + "%" : "₹" + c.discountValue})`;
+        appliedCoupon = c.code;
+        appliedCouponId = c.id;
+      }
+    }
+
     const r2 = (n) => Math.round(n * 100) / 100;
-    const total = r2(r2(subtotal) + r2(tax) - r2(discountTotal));
+    const grossTotal = r2(r2(subtotal) + r2(tax));
+    const discountTotal = Math.min(grossTotal, r2(productDiscountTotal + promoDiscount + couponDiscount));
+    const discountLabel = [promoLabel, couponLabel].filter(Boolean).join(" + ") || undefined;
+    const total = Math.max(0, r2(grossTotal - discountTotal));
+
     set((st) => ({
       orders: st.orders.map((x) =>
         x.id === orderId
@@ -188,9 +200,10 @@ export const orderSlice = (set, get) => ({
               lines: newLines,
               subtotal:      r2(subtotal),
               tax:           r2(tax),
-              discountTotal: r2(discountTotal),
+              discountTotal,
               discountLabel,
-              appliedCoupon: couponCode || null,
+              appliedCoupon,
+              appliedCouponId,
               appliedPromoId,
               total,
             }
@@ -209,8 +222,9 @@ export const orderSlice = (set, get) => ({
       throw new Error("No active session. Please log out and log in again.");
     }
 
-    // Determine if this is a re-send to an existing DB order
-    const isDbOrder = orderId.length > 15; // UUID = 36 chars; local uid = 8 chars
+    // Determine whether this order is still local-only or already saved in DB
+    const isLocalDraft = o.isLocal ?? (orderId.length <= 15);
+    const isDbOrder = !isLocalDraft;
 
     // Calculate delta: lines added since the last kitchen send
     const lastSentLines = o.lastSentLines || []; // array of { productId, qty }
@@ -269,6 +283,8 @@ export const orderSlice = (set, get) => ({
             customerId: o.customerId,
             employeeId: o.employeeId ?? get().currentUserId,
             orderType: o.orderType || 'DINE_IN',
+            discountAmount: o.discountTotal ?? 0,
+            couponId: o.appliedCouponId || null,
             items: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: l.unitPrice })),
           });
         } catch (firstErr) {
@@ -290,6 +306,8 @@ export const orderSlice = (set, get) => ({
                 customerId: o.customerId,
                 employeeId: o.employeeId ?? get().currentUserId,
                 orderType: o.orderType || 'DINE_IN',
+                discountAmount: o.discountTotal ?? 0,
+                couponId: o.appliedCouponId || null,
                 items: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: l.unitPrice })),
               });
             } else {
@@ -300,7 +318,7 @@ export const orderSlice = (set, get) => ({
           }
         }
 
-        // Replace local draft ID with the real DB ID and record lastSentLines
+        // Replace local draft ID with the real DB ID and clear isLocal so payOrder updates instead of re-creating
         set((state) => ({
           orders: state.orders.map((ord) =>
             ord.id === orderId
@@ -309,6 +327,7 @@ export const orderSlice = (set, get) => ({
                   id: savedOrder.id,
                   number: savedOrder.orderNumber,
                   sessionId,
+                  isLocal: false,
                   sentToKitchen: true,
                   lastSentLines: o.lines.map((l) => ({ productId: l.productId, qty: l.qty })),
                 }
@@ -336,26 +355,45 @@ export const orderSlice = (set, get) => ({
       // isLocal flag is set on drafts created by createDraftOrder; fall back to length heuristic
       const isLocal = o.isLocal ?? (orderId.length <= 15);
       if (!isLocal) {
-        // ── Existing DB order: just update its status + payment details ──
-        await orderApi.update(orderId, { status: "PAID", paymentMethod: paymentMethodId, paymentReference: ref });
+        // ── Existing DB order: update status + persist final discount/coupon + payment ──
+        await orderApi.update(orderId, {
+          status: "PAID",
+          paymentMethod: paymentMethodId,
+          paymentReference: ref,
+          discountAmount: o.discountTotal ?? 0,
+          couponId: o.appliedCouponId || null,
+        });
       } else {
         // ── Local draft: create on server as DRAFT, then mark PAID ───────
         const sessionId = o.sessionId ?? get().currentSessionId;
         if (sessionId) {
           const created = await orderApi.create({
             sessionId,
-            tableId:    o.tableId,
+            tableId:    o.tableId || null,
+            customerId: o.customerId || null,
             employeeId: o.employeeId ?? get().currentUserId,
             orderType:  o.orderType ?? 'DINE_IN',
+            discountAmount: o.discountTotal ?? 0,
+            couponId: o.appliedCouponId || null,
             items: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: l.unitPrice })),
           });
-          // Now mark it PAID with payment details so they are persisted
+          // Now mark it PAID with payment details and sync DB ID/number cleanly
           if (created?.id) {
             await orderApi.update(created.id, {
               status:           "PAID",
               paymentMethod:    paymentMethodId,
               paymentReference: ref,
+              discountAmount:   o.discountTotal ?? 0,
+              couponId:         o.appliedCouponId || null,
             });
+            set((state) => ({
+              orders: state.orders.map((ord) =>
+                ord.id === orderId
+                  ? { ...ord, id: created.id, number: created.orderNumber, sessionId, isLocal: false }
+                  : ord
+              ),
+              draftOrderId: state.draftOrderId === orderId ? created.id : state.draftOrderId,
+            }));
           }
         }
       }
@@ -365,10 +403,8 @@ export const orderSlice = (set, get) => ({
   },
 
   fetchOrders: async () => {
-    const sid = get().currentSessionId;
-    if (!sid) return;
     try {
-      const res = await orderApi.getBySession(sid);
+      const res = await orderApi.getAll();
       const raw = Array.isArray(res) ? res : [];
 
       const dbOrders = raw.map(o => ({
@@ -378,11 +414,15 @@ export const orderSlice = (set, get) => ({
         tableId: o.tableId,
         customerId: o.customerId,
         employeeId: o.employeeId,
+        isLocal: false,
         status: o.status === "PAID" ? "Paid" : o.status === "CANCELLED" ? "Cancelled" : "Draft",
         subtotal: parseFloat(o.subtotal) || 0,
         tax: parseFloat(o.taxAmount) || 0,
         discountTotal: parseFloat(o.discountAmount) || 0,
         total: parseFloat(o.total) || 0,
+        paymentMethod: o.paymentMethod || undefined,
+        paymentMethodId: o.paymentMethod || undefined,
+        paymentRef: o.paymentReference || undefined,
         createdAt: o.createdAt ? new Date(o.createdAt).getTime() : Date.now(),
         sentToKitchen: o.kitchenOrders && o.kitchenOrders.length > 0,
         orderType: o.orderType || 'DINE_IN',
@@ -395,17 +435,19 @@ export const orderSlice = (set, get) => ({
       }));
 
       set(st => {
-        const merged = [...st.orders];
+        // Keep unsaved local drafts and merge DB orders newest-first
+        const merged = [...st.orders.filter((o) => o.isLocal)];
         dbOrders.forEach(dbo => {
-          const idx = merged.findIndex(mo => mo.id === dbo.id);
-          if (idx === -1) {
-            merged.push(dbo);
+          const existingLocal = st.orders.find(mo => mo.id === dbo.id);
+          if (existingLocal && dbo.status === "Draft" && existingLocal.status !== "Draft") {
+            merged.push({ ...dbo, ...existingLocal });
+          } else if (existingLocal) {
+            merged.push({ ...existingLocal, ...dbo });
           } else {
-            if (dbo.status !== "Draft" || merged[idx].status === "Draft") {
-              merged[idx] = { ...merged[idx], ...dbo };
-            }
+            merged.push(dbo);
           }
         });
+        merged.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         return { orders: merged };
       });
     } catch (e) {

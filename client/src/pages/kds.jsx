@@ -1,7 +1,6 @@
 import { Link, useNavigate, Navigate } from "react-router-dom";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useStore } from "@/lib/store";
-import { kitchenApi } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -49,7 +48,8 @@ const TicketTimer = ({ createdAt, stage }) => {
 
 // ── Date Picker for Admin/Manager ─────────────────────────────────────────────
 const DatePicker = ({ selectedDate, onChange }) => {
-  const today = new Date().toISOString().split("T")[0];
+  const _now = new Date();
+  const today = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-${String(_now.getDate()).padStart(2, "0")}`;
 
   const shift = (days) => {
     const d = new Date(selectedDate);
@@ -139,7 +139,8 @@ export default function KDSPage() {
   // so it works even when user object hasn't fully hydrated (e.g. new tab)
   const canGoToPos = user?.canAccessPos || POS_ROLES.includes(user?.role);
 
-  const today = new Date().toISOString().split("T")[0];
+  const _now = new Date();
+  const today = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-${String(_now.getDate()).padStart(2, "0")}`;
 
   // Roles that can browse historical dates
   const canPickDate = ["SUPER_ADMIN", "ADMIN", "BRANCH_MANAGER"].includes(user?.role);
@@ -154,31 +155,19 @@ export default function KDSPage() {
   const [prodFilter,setProdFilter]= useState([]);
   const [catFilter, setCatFilter] = useState([]);
 
-  // Stats for header bar
-  const [stats, setStats] = useState({ total: 0, pending: 0, preparing: 0, completed: 0 });
-
-  const loadStats = useCallback(async (date) => {
-    try {
-      const s = await kitchenApi.getStats(date);
-      setStats(s);
-    } catch { /* silent */ }
-  }, []);
-
-  // Fetch tickets + stats whenever selectedDate changes
+  // Fetch tickets whenever selectedDate changes
   useEffect(() => {
     fetchKds(selectedDate);
-    loadStats(selectedDate);
-  }, [selectedDate, fetchKds, loadStats]);
+  }, [selectedDate, fetchKds]);
 
   // Auto-poll every 5 s for TODAY only (no point polling past dates)
   useEffect(() => {
     if (isPastDate) return;
     const iv = setInterval(() => {
       fetchKds(selectedDate);
-      loadStats(selectedDate);
     }, 5000);
     return () => clearInterval(iv);
-  }, [isPastDate, selectedDate, fetchKds, loadStats]);
+  }, [isPastDate, selectedDate, fetchKds]);
 
   if (!userId) return <Navigate to="/" replace />;
 
@@ -243,21 +232,6 @@ export default function KDSPage() {
               }
             </div>
           </div>
-        </div>
-
-        {/* Center: Live Stats Bar */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {[
-            { label: "Total", value: stats.total,     bg: "bg-zinc-100",    text: "text-zinc-700" },
-            { label: "To Cook", value: stats.pending,  bg: "bg-rose-100",    text: "text-rose-700" },
-            { label: "Cooking", value: stats.preparing,bg: "bg-amber-100",   text: "text-amber-700" },
-            { label: "Done",  value: stats.completed,  bg: "bg-emerald-100", text: "text-emerald-700" },
-          ].map(({ label, value, bg, text }) => (
-            <div key={label} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl ${bg} ${text} font-extrabold text-xs`}>
-              <span>{label}</span>
-              <span className="text-base leading-none">{value}</span>
-            </div>
-          ))}
         </div>
 
         {/* Right: Date picker (admin only) + stage tabs + search + user + logout */}
@@ -414,14 +388,14 @@ export default function KDSPage() {
                   {t.items.map((i) => {
                     const p = products.find((x) => x.id === i.productId);
                     return (
-                      <button key={i.productId}
+                      <button key={i.kitchenOrderId || i.productId}
                         disabled={isReadOnly}
-                        onClick={(e) => { e.stopPropagation(); if (!isReadOnly) toggleItem(t.id, i.productId); }}
+                        onClick={(e) => { e.stopPropagation(); if (!isReadOnly) toggleItem(t.id, i.kitchenOrderId || i.productId); }}
                         className={`block w-full text-left px-3 py-2 rounded-xl text-sm transition ${
                           isReadOnly ? "cursor-default" : "hover:bg-[#FAF3E0]/60 cursor-pointer"
                         } ${i.done ? "line-through text-zinc-400 bg-zinc-50" : "text-[#2B2118] font-semibold"}`}>
                         <span className="font-extrabold text-[#6F4E37] mr-2">{i.qty}×</span>
-                        {p?.name}
+                        {p?.name || i.productName}
                       </button>
                     );
                   })}

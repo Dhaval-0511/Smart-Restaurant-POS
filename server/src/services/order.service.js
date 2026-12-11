@@ -2,7 +2,7 @@ import prisma from '../config/database.js';
 import { generateOrderNumber } from '../utils/order.util.js';
 
 export const createOrder = async (data) => {
-  const { sessionId, tableId, customerId, items, orderType = 'DINE_IN' } = data;
+  const { sessionId, tableId, customerId, items, orderType = 'DINE_IN', discountAmount = 0, couponId = null } = data;
   let { employeeId } = data;
 
   // ── Validate session exists ───────────────────────────────────────────────
@@ -53,7 +53,9 @@ export const createOrder = async (data) => {
 
   subtotal  = Math.round(subtotal  * 100) / 100;
   taxAmount = Math.round(taxAmount * 100) / 100;
-  const total = Math.round((subtotal + taxAmount) * 100) / 100;
+  const grossTotal = Math.round((subtotal + taxAmount) * 100) / 100;
+  const safeDiscount = Math.min(grossTotal, Math.max(0, Math.round((parseFloat(discountAmount) || 0) * 100) / 100));
+  const total = Math.max(0, Math.round((grossTotal - safeDiscount) * 100) / 100);
 
   // ── A-4: Wrap order creation + item inserts in a single transaction ───────
   // A-6: generateOrderNumber runs inside the transaction; on a P2002 unique
@@ -69,10 +71,11 @@ export const createOrder = async (data) => {
           tableId:    tableId || null,
           customerId,
           employeeId,
+          couponId:   couponId || null,
           status:     'DRAFT',
           subtotal,
           taxAmount,
-          discountAmount: 0,
+          discountAmount: safeDiscount,
           total,
           orderItems: { createMany: { data: orderItems } },
         },
@@ -125,6 +128,32 @@ export const getOrderById = async (id) => {
   return order;
 };
 
+export const getAllOrders = async (limit = 200, page = 1) => {
+  const skip = (parseInt(page) - 1) * parseInt(limit);
+
+  const [orders, total] = await Promise.all([
+    prisma.order.findMany({
+      skip,
+      take: parseInt(limit),
+      include: {
+        orderItems: {
+          include: {
+            product: { select: { id: true, name: true } },
+          },
+        },
+        employee: { select: { id: true, name: true } },
+        customer: { select: { id: true, name: true, phone: true } },
+        table: { select: { id: true, tableNumber: true } },
+        kitchenOrders: { select: { id: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.order.count(),
+  ]);
+
+  return { orders, total };
+};
+
 export const getOrdersBySession = async (sessionId, limit = 50, page = 1) => {
   const skip = (page - 1) * limit;
 
@@ -167,7 +196,7 @@ export const updateOrderStatus = async (orderId, status, paymentDetails = {}) =>
 
   const existing = await prisma.order.findUnique({
     where: { id: orderId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, subtotal: true, taxAmount: true },
   });
   if (!existing) throw new Error('Order not found');
 
@@ -178,11 +207,24 @@ export const updateOrderStatus = async (orderId, status, paymentDetails = {}) =>
     );
   }
 
-  const { paymentMethod, paymentReference } = paymentDetails;
+  const { paymentMethod, paymentReference, discountAmount, couponId } = paymentDetails;
+  let discountPatch = {};
+  if (discountAmount !== undefined && discountAmount !== null) {
+    const gross = Number(existing.subtotal) + Number(existing.taxAmount);
+    const safeDisc = Math.min(gross, Math.max(0, Math.round((parseFloat(discountAmount) || 0) * 100) / 100));
+    const newTotal = Math.max(0, Math.round((gross - safeDisc) * 100) / 100);
+    discountPatch = {
+      discountAmount: safeDisc,
+      total: newTotal,
+      ...(couponId ? { couponId } : {}),
+    };
+  }
+
   const order = await prisma.order.update({
     where: { id: orderId },
     data: {
       status,
+      ...discountPatch,
       ...(paymentMethod    ? { paymentMethod }    : {}),
       ...(paymentReference ? { paymentReference } : {}),
     },
@@ -276,11 +318,21 @@ export const removeItemFromOrder = async (orderItemId) => {
 };
 
 export const applyDiscount = async (orderId, discountAmount) => {
+  const existing = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { subtotal: true, taxAmount: true },
+  });
+  if (!existing) throw new Error('Order not found');
+
+  const gross = Number(existing.subtotal) + Number(existing.taxAmount);
+  const safeDisc = Math.min(gross, Math.max(0, Math.round((parseFloat(discountAmount) || 0) * 100) / 100));
+  const total = Math.max(0, Math.round((gross - safeDisc) * 100) / 100);
+
   const order = await prisma.order.update({
     where: { id: orderId },
     data: {
-      discountAmount,
-      total: { decrement: discountAmount },
+      discountAmount: safeDisc,
+      total,
     },
   });
 

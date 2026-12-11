@@ -20,12 +20,12 @@ export const createOrder = async (req, res) => {
     const kdsProductIdSet = new Set(kdsProducts.map((p) => p.id));
 
     let hasKitchenOrder = false;
-    for (const item of req.body.items) {
-      if (item.productId && kdsProductIdSet.has(item.productId)) {
+    for (const oi of order.orderItems) {
+      if (oi.productId && kdsProductIdSet.has(oi.productId)) {
         await kitchenService.createKitchenOrder(
           order.id,
-          order.orderItems.find(oi => oi.productId === item.productId)?.id,
-          item.productId
+          oi.id,
+          oi.productId
         );
         hasKitchenOrder = true;
       }
@@ -51,6 +51,16 @@ export const getOrderById = async (req, res) => {
   }
 };
 
+export const getAllOrders = async (req, res) => {
+  try {
+    const { limit = 200, page = 1 } = req.query;
+    const { orders, total } = await orderService.getAllOrders(limit, page);
+    return paginatedResponse(res, orders, total, page, limit, 'Orders retrieved successfully');
+  } catch (error) {
+    return errorResponse(res, error.message, 500, error);
+  }
+};
+
 export const getOrdersBySession = async (req, res) => {
   try {
     const { sessionId } = req.params;
@@ -65,8 +75,13 @@ export const getOrdersBySession = async (req, res) => {
 export const updateOrderStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, paymentMethod, paymentReference } = req.body;
-    const order = await orderService.updateOrderStatus(id, status, { paymentMethod, paymentReference });
+    const { status, paymentMethod, paymentReference, discountAmount, couponId } = req.body;
+    const order = await orderService.updateOrderStatus(id, status, {
+      paymentMethod,
+      paymentReference,
+      discountAmount,
+      couponId,
+    });
 
     // Auto-send receipt if order is paid and customer has an email
     if (status === 'PAID') {

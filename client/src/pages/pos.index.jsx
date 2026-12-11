@@ -80,11 +80,12 @@ export default function OrderView() {
   const [outOfStockModal, setOutOfStockModal] = useState(null); // { productName, missingItems }
 
   useEffect(() => {
-    const token = localStorage.getItem("token") || sessionStorage.getItem("token") || "";
-    const headers = { Authorization: `Bearer ${token}` };
-    const base = import.meta.env.VITE_API_URL || "";
+    const raw = localStorage.getItem("cafe-auth-token");
+    const token = raw ? raw.replace(/^"|"$/g, "") : null;
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const base = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
     products.forEach((p) => {
-      fetch(`${base}/api/inventory/products/${p.id}/recipe`, { headers })
+      fetch(`${base}/inventory/products/${p.id}/recipe`, { headers })
         .then((r) => r.ok ? r.json() : null)
         .then((d) => {
           // API returns { success, data: RecipeItem[] }
@@ -217,11 +218,23 @@ export default function OrderView() {
 
   const applyCoupon = () => {
     if (!order) return;
-    recalcOrder(order.id, couponCode);
-    const o = useStore.getState().orders.find((x) => x.id === order.id);
-    if (o?.discountLabel?.toUpperCase().includes(couponCode.toUpperCase()))
-      toast.success("Coupon applied");
-    else toast.error("Invalid coupon");
+    const code = couponCode.trim().toUpperCase();
+    if (!code) {
+      toast.error("Enter a coupon code");
+      return;
+    }
+    const matched = useStore.getState().coupons.find(
+      (x) => x.active && x.type === "Coupon" && x.code?.toUpperCase() === code
+    );
+    if (!matched) {
+      toast.error("Invalid or inactive coupon");
+      return;
+    }
+    recalcOrder(order.id, code);
+    const updated = useStore.getState().orders.find((x) => x.id === order.id);
+    toast.success(
+      `Coupon ${matched.code} added! Total discount: ₹${(updated?.discountTotal ?? 0).toFixed(0)}`
+    );
     setCouponOpen(false);
     setCouponCode("");
   };
@@ -557,7 +570,15 @@ export default function OrderView() {
               </div>
             </div>
             <button
-              onClick={() => setShowFloor(true)}
+              onClick={() => {
+                if (isTakeaway) {
+                  setDraftOrder(null);
+                  setPendingTable(null);
+                  setCaptureOpen(true);
+                } else {
+                  setShowFloor(true);
+                }
+              }}
               className="text-[10px] font-extrabold text-[#6F4E37] bg-[#FAF3E0] border border-[#6F4E37]/25 px-2.5 py-1.5 rounded-xl hover:bg-[#6F4E37]/10 transition cursor-pointer uppercase tracking-wide"
             >
               {isOrderLocked ? "New Order" : isTakeaway ? "New Order" : "Change Table"}
@@ -781,9 +802,11 @@ export default function OrderView() {
                     <span className="font-bold text-[#2B2118]">₹{displayOrder.tax.toFixed(0)}</span>
                   </div>
                   {displayOrder.discountTotal > 0 && (
-                    <div className="flex justify-between text-emerald-600 font-bold">
-                      <span>Discount</span>
-                      <span>-₹{displayOrder.discountTotal.toFixed(0)}</span>
+                    <div className="flex justify-between text-emerald-600 font-bold gap-2">
+                      <span className="truncate">
+                        Discount{displayOrder.discountLabel ? ` (${displayOrder.discountLabel})` : ""}
+                      </span>
+                      <span className="shrink-0">-₹{displayOrder.discountTotal.toFixed(0)}</span>
                     </div>
                   )}
                   <div className="flex justify-between font-extrabold text-base pt-2 border-t border-[#6F4E37]/20 text-[#2B2118]">
