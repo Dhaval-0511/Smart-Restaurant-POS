@@ -1,7 +1,6 @@
 import { Link, useNavigate, Navigate } from "react-router-dom";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect } from "react";
 import { useStore } from "@/lib/store";
-import { kitchenApi } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -156,31 +155,19 @@ export default function KDSPage() {
   const [prodFilter,setProdFilter]= useState([]);
   const [catFilter, setCatFilter] = useState([]);
 
-  // Stats for header bar
-  const [stats, setStats] = useState({ total: 0, pending: 0, preparing: 0, completed: 0 });
-
-  const loadStats = useCallback(async (date) => {
-    try {
-      const s = await kitchenApi.getStats(date);
-      setStats(s);
-    } catch { /* silent */ }
-  }, []);
-
-  // Fetch tickets + stats whenever selectedDate changes
+  // Fetch tickets whenever selectedDate changes
   useEffect(() => {
     fetchKds(selectedDate);
-    loadStats(selectedDate);
-  }, [selectedDate, fetchKds, loadStats]);
+  }, [selectedDate, fetchKds]);
 
   // Auto-poll every 5 s for TODAY only (no point polling past dates)
   useEffect(() => {
     if (isPastDate) return;
     const iv = setInterval(() => {
       fetchKds(selectedDate);
-      loadStats(selectedDate);
     }, 5000);
     return () => clearInterval(iv);
-  }, [isPastDate, selectedDate, fetchKds, loadStats]);
+  }, [isPastDate, selectedDate, fetchKds]);
 
   if (!userId) return <Navigate to="/" replace />;
 
@@ -245,21 +232,6 @@ export default function KDSPage() {
               }
             </div>
           </div>
-        </div>
-
-        {/* Center: Live Stats Bar */}
-        <div className="flex items-center gap-2 flex-wrap">
-          {[
-            { label: "Total", value: stats.total,     bg: "bg-zinc-100",    text: "text-zinc-700" },
-            { label: "To Cook", value: stats.pending,  bg: "bg-rose-100",    text: "text-rose-700" },
-            { label: "Cooking", value: stats.preparing,bg: "bg-amber-100",   text: "text-amber-700" },
-            { label: "Done",  value: stats.completed,  bg: "bg-emerald-100", text: "text-emerald-700" },
-          ].map(({ label, value, bg, text }) => (
-            <div key={label} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl ${bg} ${text} font-extrabold text-xs`}>
-              <span>{label}</span>
-              <span className="text-base leading-none">{value}</span>
-            </div>
-          ))}
         </div>
 
         {/* Right: Date picker (admin only) + stage tabs + search + user + logout */}

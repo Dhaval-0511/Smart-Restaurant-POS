@@ -40,7 +40,7 @@ export const authSlice = (set, get) => ({
     if (get().bootstrapped && !isStale) return;
     set({ loading: true });
     try {
-      const [cats, prods, floors, tables, payments, coupons, customers, users] =
+      const [cats, prods, floors, tables, payments, coupons, customers, users, myProfile] =
         await Promise.all([
           categoryApi.getAll().catch(() => []),
           productApi.getAll().catch(() => []),
@@ -49,8 +49,15 @@ export const authSlice = (set, get) => ({
           paymentApi.getAll().catch(() => []),
           couponApi.getAll().catch(() => []),
           customerApi.getAll().catch(() => []),
-          authApi.getAllUsers().catch(() => []),
+          authApi.getAllUsers().catch(() => null),
+          authApi.getProfile().catch(() => null),
         ]);
+
+      // Non-admin roles (CASHIER, KITCHEN_STAFF) get 403 on /auth/employees;
+      // hydrate from /auth/profile or preserve existing logged-in user so user.role never vanishes.
+      const resolvedUsers = users
+        ? (Array.isArray(users) ? users.map(normaliseUser) : (users.users ?? []).map(normaliseUser))
+        : (myProfile ? [normaliseUser(myProfile)] : get().users);
 
       set({
         categories: Array.isArray(cats) ? cats : [],
@@ -60,9 +67,7 @@ export const authSlice = (set, get) => ({
         paymentMethods: Array.isArray(payments) ? payments.map(normalisePayment) : [],
         coupons: Array.isArray(coupons) ? (coupons.coupons ?? coupons).map(normaliseCoupon) : [],
         customers: Array.isArray(customers) ? customers : [],
-        users: Array.isArray(users)
-          ? users.map(normaliseUser)
-          : (users.users ?? []).map(normaliseUser),
+        users: resolvedUsers,
         bootstrapped: true,
         bootstrapedAt: Date.now(),  // F-4: timestamp for 5-min TTL
         loading: false,
