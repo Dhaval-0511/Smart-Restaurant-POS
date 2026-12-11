@@ -20,12 +20,12 @@ export const createOrder = async (req, res) => {
     const kdsProductIdSet = new Set(kdsProducts.map((p) => p.id));
 
     let hasKitchenOrder = false;
-    for (const item of req.body.items) {
-      if (item.productId && kdsProductIdSet.has(item.productId)) {
+    for (const oi of order.orderItems) {
+      if (oi.productId && kdsProductIdSet.has(oi.productId)) {
         await kitchenService.createKitchenOrder(
           order.id,
-          order.orderItems.find(oi => oi.productId === item.productId)?.id,
-          item.productId
+          oi.id,
+          oi.productId
         );
         hasKitchenOrder = true;
       }
@@ -48,6 +48,16 @@ export const getOrderById = async (req, res) => {
     return successResponse(res, order, 'Order retrieved successfully');
   } catch (error) {
     return errorResponse(res, error.message, 404, error);
+  }
+};
+
+export const getAllOrders = async (req, res) => {
+  try {
+    const { limit = 200, page = 1 } = req.query;
+    const { orders, total } = await orderService.getAllOrders(limit, page);
+    return paginatedResponse(res, orders, total, page, limit, 'Orders retrieved successfully');
+  } catch (error) {
+    return errorResponse(res, error.message, 500, error);
   }
 };
 

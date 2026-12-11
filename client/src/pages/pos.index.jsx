@@ -80,11 +80,12 @@ export default function OrderView() {
   const [outOfStockModal, setOutOfStockModal] = useState(null); // { productName, missingItems }
 
   useEffect(() => {
-    const token = localStorage.getItem("token") || sessionStorage.getItem("token") || "";
-    const headers = { Authorization: `Bearer ${token}` };
-    const base = import.meta.env.VITE_API_URL || "";
+    const raw = localStorage.getItem("cafe-auth-token");
+    const token = raw ? raw.replace(/^"|"$/g, "") : null;
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const base = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
     products.forEach((p) => {
-      fetch(`${base}/api/inventory/products/${p.id}/recipe`, { headers })
+      fetch(`${base}/inventory/products/${p.id}/recipe`, { headers })
         .then((r) => r.ok ? r.json() : null)
         .then((d) => {
           // API returns { success, data: RecipeItem[] }
@@ -557,7 +558,15 @@ export default function OrderView() {
               </div>
             </div>
             <button
-              onClick={() => setShowFloor(true)}
+              onClick={() => {
+                if (isTakeaway) {
+                  setDraftOrder(null);
+                  setPendingTable(null);
+                  setCaptureOpen(true);
+                } else {
+                  setShowFloor(true);
+                }
+              }}
               className="text-[10px] font-extrabold text-[#6F4E37] bg-[#FAF3E0] border border-[#6F4E37]/25 px-2.5 py-1.5 rounded-xl hover:bg-[#6F4E37]/10 transition cursor-pointer uppercase tracking-wide"
             >
               {isOrderLocked ? "New Order" : isTakeaway ? "New Order" : "Change Table"}

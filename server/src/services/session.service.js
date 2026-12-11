@@ -1,6 +1,12 @@
 import prisma from '../config/database.js';
 
 export const createSession = async (userId) => {
+  // Reuse the user's latest OPEN session instead of spawning duplicate open sessions on every login
+  const existing = await getOpenSessionByUser(userId);
+  if (existing) {
+    return existing;
+  }
+
   const session = await prisma.session.create({
     data: {
       userId,
@@ -49,6 +55,12 @@ export const getOpenSessionByUser = async (userId) => {
     where: {
       userId,
       status: 'OPEN',
+    },
+    orderBy: { openedAt: 'desc' },
+    include: {
+      user: {
+        select: { id: true, name: true },
+      },
     },
   });
 

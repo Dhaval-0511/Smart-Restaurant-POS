@@ -85,14 +85,16 @@ export const kdsSlice = (set, get) => ({
     }
   },
 
-  toggleKdsItem: async (ticketId, productId) => {
+  toggleKdsItem: async (ticketId, itemKey) => {
     const ticket = get().kds.find((k) => k.id === ticketId);
     if (!ticket) return;
 
     // Guard: if the whole ticket is already Completed, items cannot be un-ticked
     if (ticket.stage === 'Completed') return;
 
-    const item = ticket.items.find((i) => i.productId === productId);
+    const item = ticket.items.find(
+      (i) => i.kitchenOrderId === itemKey || i.productId === itemKey
+    );
     if (!item) return;
 
     const nextDone = !item.done;
@@ -101,7 +103,12 @@ export const kdsSlice = (set, get) => ({
     set((s) => ({
       kds: s.kds.map((k) =>
         k.id === ticketId
-          ? { ...k, items: k.items.map((i) => (i.productId === productId ? { ...i, done: nextDone } : i)) }
+          ? {
+              ...k,
+              items: k.items.map((i) =>
+                i.kitchenOrderId === item.kitchenOrderId ? { ...i, done: nextDone } : i
+              ),
+            }
           : k
       ),
     }));

@@ -209,8 +209,9 @@ export const orderSlice = (set, get) => ({
       throw new Error("No active session. Please log out and log in again.");
     }
 
-    // Determine if this is a re-send to an existing DB order
-    const isDbOrder = orderId.length > 15; // UUID = 36 chars; local uid = 8 chars
+    // Determine whether this order is still local-only or already saved in DB
+    const isLocalDraft = o.isLocal ?? (orderId.length <= 15);
+    const isDbOrder = !isLocalDraft;
 
     // Calculate delta: lines added since the last kitchen send
     const lastSentLines = o.lastSentLines || []; // array of { productId, qty }
@@ -300,7 +301,7 @@ export const orderSlice = (set, get) => ({
           }
         }
 
-        // Replace local draft ID with the real DB ID and record lastSentLines
+        // Replace local draft ID with the real DB ID and clear isLocal so payOrder updates instead of re-creating
         set((state) => ({
           orders: state.orders.map((ord) =>
             ord.id === orderId
@@ -309,6 +310,7 @@ export const orderSlice = (set, get) => ({
                   id: savedOrder.id,
                   number: savedOrder.orderNumber,
                   sessionId,
+                  isLocal: false,
                   sentToKitchen: true,
                   lastSentLines: o.lines.map((l) => ({ productId: l.productId, qty: l.qty })),
                 }
@@ -344,18 +346,27 @@ export const orderSlice = (set, get) => ({
         if (sessionId) {
           const created = await orderApi.create({
             sessionId,
-            tableId:    o.tableId,
+            tableId:    o.tableId || null,
+            customerId: o.customerId || null,
             employeeId: o.employeeId ?? get().currentUserId,
             orderType:  o.orderType ?? 'DINE_IN',
             items: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: l.unitPrice })),
           });
-          // Now mark it PAID with payment details so they are persisted
+          // Now mark it PAID with payment details and sync DB ID/number cleanly
           if (created?.id) {
             await orderApi.update(created.id, {
               status:           "PAID",
               paymentMethod:    paymentMethodId,
               paymentReference: ref,
             });
+            set((state) => ({
+              orders: state.orders.map((ord) =>
+                ord.id === orderId
+                  ? { ...ord, id: created.id, number: created.orderNumber, sessionId, isLocal: false }
+                  : ord
+              ),
+              draftOrderId: state.draftOrderId === orderId ? created.id : state.draftOrderId,
+            }));
           }
         }
       }
@@ -365,10 +376,8 @@ export const orderSlice = (set, get) => ({
   },
 
   fetchOrders: async () => {
-    const sid = get().currentSessionId;
-    if (!sid) return;
     try {
-      const res = await orderApi.getBySession(sid);
+      const res = await orderApi.getAll();
       const raw = Array.isArray(res) ? res : [];
 
       const dbOrders = raw.map(o => ({
@@ -378,11 +387,15 @@ export const orderSlice = (set, get) => ({
         tableId: o.tableId,
         customerId: o.customerId,
         employeeId: o.employeeId,
+        isLocal: false,
         status: o.status === "PAID" ? "Paid" : o.status === "CANCELLED" ? "Cancelled" : "Draft",
         subtotal: parseFloat(o.subtotal) || 0,
         tax: parseFloat(o.taxAmount) || 0,
         discountTotal: parseFloat(o.discountAmount) || 0,
         total: parseFloat(o.total) || 0,
+        paymentMethod: o.paymentMethod || undefined,
+        paymentMethodId: o.paymentMethod || undefined,
+        paymentRef: o.paymentReference || undefined,
         createdAt: o.createdAt ? new Date(o.createdAt).getTime() : Date.now(),
         sentToKitchen: o.kitchenOrders && o.kitchenOrders.length > 0,
         orderType: o.orderType || 'DINE_IN',
@@ -395,17 +408,19 @@ export const orderSlice = (set, get) => ({
       }));
 
       set(st => {
-        const merged = [...st.orders];
+        // Keep unsaved local drafts and merge DB orders newest-first
+        const merged = [...st.orders.filter((o) => o.isLocal)];
         dbOrders.forEach(dbo => {
-          const idx = merged.findIndex(mo => mo.id === dbo.id);
-          if (idx === -1) {
-            merged.push(dbo);
+          const existingLocal = st.orders.find(mo => mo.id === dbo.id);
+          if (existingLocal && dbo.status === "Draft" && existingLocal.status !== "Draft") {
+            merged.push({ ...dbo, ...existingLocal });
+          } else if (existingLocal) {
+            merged.push({ ...existingLocal, ...dbo });
           } else {
-            if (dbo.status !== "Draft" || merged[idx].status === "Draft") {
-              merged[idx] = { ...merged[idx], ...dbo };
-            }
+            merged.push(dbo);
           }
         });
+        merged.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         return { orders: merged };
       });
     } catch (e) {

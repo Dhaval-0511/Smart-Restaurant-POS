@@ -5,6 +5,7 @@ import { authMiddleware } from '../middlewares/auth.middleware.js';
 const router = express.Router();
 
 router.post('/', authMiddleware, orderController.createOrder);
+router.get('/', authMiddleware, orderController.getAllOrders);
 router.get('/by-session/:sessionId', authMiddleware, orderController.getOrdersBySession);
 router.get('/:id', authMiddleware, orderController.getOrderById);
 router.put('/:id/status', authMiddleware, orderController.updateOrderStatus);

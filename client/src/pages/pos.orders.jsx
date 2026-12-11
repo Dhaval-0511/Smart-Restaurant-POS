@@ -174,6 +174,7 @@ export default function OrdersPage() {
   const setDraftOrder = useStore((s) => s.setDraftOrder);
   const setCurrentTable = useStore((s) => s.setCurrentTable);
   const fetchKds = useStore((s) => s.fetchKds);
+  const fetchOrders = useStore((s) => s.fetchOrders);
   const navigate = useNavigate();
 
   const [q, setQ] = useState("");
@@ -247,12 +248,13 @@ export default function OrdersPage() {
   // Reset to page 1 whenever any filter changes
   useEffect(() => { setPage(1); }, [q, dateFilter, statusFilter, sortBy]);
 
-  // Keep KDS data fresh while this page is open
+  // Keep orders + KDS data fresh while this page is open
   useEffect(() => {
+    fetchOrders();
     fetchKds();
     const id = setInterval(fetchKds, 5000);
     return () => clearInterval(id);
-  }, [fetchKds]);
+  }, [fetchOrders, fetchKds]);
 
   // ── Date range helpers ──────────────────────────────────────────
   const getDateBounds = () => {

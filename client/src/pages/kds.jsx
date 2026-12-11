@@ -49,7 +49,8 @@ const TicketTimer = ({ createdAt, stage }) => {
 
 // ── Date Picker for Admin/Manager ─────────────────────────────────────────────
 const DatePicker = ({ selectedDate, onChange }) => {
-  const today = new Date().toISOString().split("T")[0];
+  const _now = new Date();
+  const today = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-${String(_now.getDate()).padStart(2, "0")}`;
 
   const shift = (days) => {
     const d = new Date(selectedDate);
@@ -139,7 +140,8 @@ export default function KDSPage() {
   // so it works even when user object hasn't fully hydrated (e.g. new tab)
   const canGoToPos = user?.canAccessPos || POS_ROLES.includes(user?.role);
 
-  const today = new Date().toISOString().split("T")[0];
+  const _now = new Date();
+  const today = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, "0")}-${String(_now.getDate()).padStart(2, "0")}`;
 
   // Roles that can browse historical dates
   const canPickDate = ["SUPER_ADMIN", "ADMIN", "BRANCH_MANAGER"].includes(user?.role);
@@ -414,9 +416,9 @@ export default function KDSPage() {
                   {t.items.map((i) => {
                     const p = products.find((x) => x.id === i.productId);
                     return (
-                      <button key={i.productId}
+                      <button key={i.kitchenOrderId || i.productId}
                         disabled={isReadOnly}
-                        onClick={(e) => { e.stopPropagation(); if (!isReadOnly) toggleItem(t.id, i.productId); }}
+                        onClick={(e) => { e.stopPropagation(); if (!isReadOnly) toggleItem(t.id, i.kitchenOrderId || i.productId); }}
                         className={`block w-full text-left px-3 py-2 rounded-xl text-sm transition ${
                           isReadOnly ? "cursor-default" : "hover:bg-[#FAF3E0]/60 cursor-pointer"
                         } ${i.done ? "line-through text-zinc-400 bg-zinc-50" : "text-[#2B2118] font-semibold"}`}>

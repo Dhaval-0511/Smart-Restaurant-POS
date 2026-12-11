@@ -125,6 +125,32 @@ export const getOrderById = async (id) => {
   return order;
 };
 
+export const getAllOrders = async (limit = 200, page = 1) => {
+  const skip = (parseInt(page) - 1) * parseInt(limit);
+
+  const [orders, total] = await Promise.all([
+    prisma.order.findMany({
+      skip,
+      take: parseInt(limit),
+      include: {
+        orderItems: {
+          include: {
+            product: { select: { id: true, name: true } },
+          },
+        },
+        employee: { select: { id: true, name: true } },
+        customer: { select: { id: true, name: true, phone: true } },
+        table: { select: { id: true, tableNumber: true } },
+        kitchenOrders: { select: { id: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.order.count(),
+  ]);
+
+  return { orders, total };
+};
+
 export const getOrdersBySession = async (sessionId, limit = 50, page = 1) => {
   const skip = (page - 1) * limit;
 
