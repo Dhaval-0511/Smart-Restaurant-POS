@@ -423,7 +423,7 @@ export default function KDSPage() {
                           isReadOnly ? "cursor-default" : "hover:bg-[#FAF3E0]/60 cursor-pointer"
                         } ${i.done ? "line-through text-zinc-400 bg-zinc-50" : "text-[#2B2118] font-semibold"}`}>
                         <span className="font-extrabold text-[#6F4E37] mr-2">{i.qty}×</span>
-                        {p?.name}
+                        {p?.name || i.productName}
                       </button>
                     );
                   })}

@@ -27,6 +27,7 @@ export const kdsSlice = (set, get) => ({
         groups[item.orderId].items.push({
           kitchenOrderId: item.id,
           productId: item.productId,
+          productName: item.product?.name || '',
           qty: Number(item.orderItem?.quantity || 1),
           done: item.isItemCompleted || item.status === 'COMPLETED',
         });
