@@ -218,11 +218,23 @@ export default function OrderView() {
 
   const applyCoupon = () => {
     if (!order) return;
-    recalcOrder(order.id, couponCode);
-    const o = useStore.getState().orders.find((x) => x.id === order.id);
-    if (o?.discountLabel?.toUpperCase().includes(couponCode.toUpperCase()))
-      toast.success("Coupon applied");
-    else toast.error("Invalid coupon");
+    const code = couponCode.trim().toUpperCase();
+    if (!code) {
+      toast.error("Enter a coupon code");
+      return;
+    }
+    const matched = useStore.getState().coupons.find(
+      (x) => x.active && x.type === "Coupon" && x.code?.toUpperCase() === code
+    );
+    if (!matched) {
+      toast.error("Invalid or inactive coupon");
+      return;
+    }
+    recalcOrder(order.id, code);
+    const updated = useStore.getState().orders.find((x) => x.id === order.id);
+    toast.success(
+      `Coupon ${matched.code} added! Total discount: ₹${(updated?.discountTotal ?? 0).toFixed(0)}`
+    );
     setCouponOpen(false);
     setCouponCode("");
   };
@@ -790,9 +802,11 @@ export default function OrderView() {
                     <span className="font-bold text-[#2B2118]">₹{displayOrder.tax.toFixed(0)}</span>
                   </div>
                   {displayOrder.discountTotal > 0 && (
-                    <div className="flex justify-between text-emerald-600 font-bold">
-                      <span>Discount</span>
-                      <span>-₹{displayOrder.discountTotal.toFixed(0)}</span>
+                    <div className="flex justify-between text-emerald-600 font-bold gap-2">
+                      <span className="truncate">
+                        Discount{displayOrder.discountLabel ? ` (${displayOrder.discountLabel})` : ""}
+                      </span>
+                      <span className="shrink-0">-₹{displayOrder.discountTotal.toFixed(0)}</span>
                     </div>
                   )}
                   <div className="flex justify-between font-extrabold text-base pt-2 border-t border-[#6F4E37]/20 text-[#2B2118]">

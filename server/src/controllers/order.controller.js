@@ -75,8 +75,13 @@ export const getOrdersBySession = async (req, res) => {
 export const updateOrderStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, paymentMethod, paymentReference } = req.body;
-    const order = await orderService.updateOrderStatus(id, status, { paymentMethod, paymentReference });
+    const { status, paymentMethod, paymentReference, discountAmount, couponId } = req.body;
+    const order = await orderService.updateOrderStatus(id, status, {
+      paymentMethod,
+      paymentReference,
+      discountAmount,
+      couponId,
+    });
 
     // Auto-send receipt if order is paid and customer has an email
     if (status === 'PAID') {

@@ -218,7 +218,7 @@ export function PosHeader() {
               </>
             )}
             <DropdownMenuItem
-              onClick={() => window.open("/kds", "_blank")}
+              onClick={() => navigate("/kds")}
               className="hover:bg-[#FAF3E0] hover:text-[#6F4E37] rounded-md cursor-pointer px-3.5 py-2.5 text-[13px] font-semibold transition"
             >
               <Monitor className="w-4 h-4 mr-3 text-[#6F4E37]/70" /> KDS

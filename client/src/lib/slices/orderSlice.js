@@ -129,57 +129,69 @@ export const orderSlice = (set, get) => ({
       return { ...l, productDiscount: undefined };
     });
 
-    // ── Step 2: evaluate order-level discount ──────────────────
+    // ── Step 2: evaluate Order-level auto promotion + manual Coupon (STACKABLE) ──
     const baseForOrderDisc = subtotal;
-    let orderDiscount = 0;
-    let discountLabel;
+    const totalQty = o.lines.reduce((sum, l) => sum + (Number(l.qty) || 0), 0);
+
+    let promoDiscount = 0;
+    let promoLabel = null;
     let appliedPromoId = null;
 
-    const applyDisc = (kind, val, label, promoId = null) => {
-      const amt = kind === "percent" ? (baseForOrderDisc * val) / 100 : val;
-      orderDiscount = amt;
-      discountLabel = label;
-      appliedPromoId = promoId;
-    };
-
-    if (couponCode) {
-      // Manual coupon code entry
-      const c = s.coupons.find(
-        (x) => x.active && x.type === "Coupon" && x.code?.toUpperCase() === couponCode.toUpperCase()
-      );
-      if (c) {
-        applyDisc(
-          c.discountKind,
-          c.discountValue,
-          `${c.code} (${c.discountKind === "percent" ? c.discountValue + "%" : "₹" + c.discountValue})`,
-          c.id
-        );
-      }
-    } else if (autoPromoId) {
-      // Manually selected promo from the popup
+    if (autoPromoId) {
       const c = s.coupons.find((x) => x.id === autoPromoId && x.active);
-      if (c) applyDisc(c.discountKind, c.discountValue, `${c.name}`, c.id);
+      if (c) {
+        promoDiscount = c.discountKind === "percent" ? (baseForOrderDisc * c.discountValue) / 100 : c.discountValue;
+        promoLabel = c.name;
+        appliedPromoId = c.id;
+      }
     } else {
-      // Auto-evaluate Order-level promotions
       const validPromos = s.coupons.filter(
-        (c) => c.active && c.type === "Promotion" && c.apply === "Order" && (c.minOrderAmount ?? 0) <= baseForOrderDisc
+        (c) =>
+          c.active &&
+          c.type === "Promotion" &&
+          c.apply === "Order" &&
+          (c.minOrderAmount ?? 0) <= baseForOrderDisc &&
+          (!c.minQty || c.minQty <= totalQty)
       );
 
       if (validPromos.length > 0) {
-        // Pick highest discount
         const best = validPromos.reduce((prev, curr) => {
           const pAmt = prev.discountKind === "percent" ? (baseForOrderDisc * prev.discountValue) / 100 : prev.discountValue;
           const cAmt = curr.discountKind === "percent" ? (baseForOrderDisc * curr.discountValue) / 100 : curr.discountValue;
           return cAmt > pAmt ? curr : prev;
         });
-        applyDisc(best.discountKind, best.discountValue, best.name, best.id);
+        promoDiscount = best.discountKind === "percent" ? (baseForOrderDisc * best.discountValue) / 100 : best.discountValue;
+        promoLabel = best.name;
+        appliedPromoId = best.id;
       }
     }
 
-    const discountTotal = productDiscountTotal + orderDiscount;
-    // F-3: round all money values to 2 decimal places to prevent float drift
+    // ── Step 3: stack active manual Coupon code ON TOP of promotion discount ──
+    const requestedCode = couponCode !== undefined ? couponCode : o.appliedCoupon;
+    let couponDiscount = 0;
+    let couponLabel = null;
+    let appliedCoupon = null;
+    let appliedCouponId = null;
+
+    if (requestedCode && String(requestedCode).trim()) {
+      const normalized = String(requestedCode).trim().toUpperCase();
+      const c = s.coupons.find(
+        (x) => x.active && x.type === "Coupon" && x.code?.toUpperCase() === normalized
+      );
+      if (c) {
+        couponDiscount = c.discountKind === "percent" ? (baseForOrderDisc * c.discountValue) / 100 : c.discountValue;
+        couponLabel = `${c.code} (${c.discountKind === "percent" ? c.discountValue + "%" : "₹" + c.discountValue})`;
+        appliedCoupon = c.code;
+        appliedCouponId = c.id;
+      }
+    }
+
     const r2 = (n) => Math.round(n * 100) / 100;
-    const total = r2(r2(subtotal) + r2(tax) - r2(discountTotal));
+    const grossTotal = r2(r2(subtotal) + r2(tax));
+    const discountTotal = Math.min(grossTotal, r2(productDiscountTotal + promoDiscount + couponDiscount));
+    const discountLabel = [promoLabel, couponLabel].filter(Boolean).join(" + ") || undefined;
+    const total = Math.max(0, r2(grossTotal - discountTotal));
+
     set((st) => ({
       orders: st.orders.map((x) =>
         x.id === orderId
@@ -188,9 +200,10 @@ export const orderSlice = (set, get) => ({
               lines: newLines,
               subtotal:      r2(subtotal),
               tax:           r2(tax),
-              discountTotal: r2(discountTotal),
+              discountTotal,
               discountLabel,
-              appliedCoupon: couponCode || null,
+              appliedCoupon,
+              appliedCouponId,
               appliedPromoId,
               total,
             }
@@ -270,6 +283,8 @@ export const orderSlice = (set, get) => ({
             customerId: o.customerId,
             employeeId: o.employeeId ?? get().currentUserId,
             orderType: o.orderType || 'DINE_IN',
+            discountAmount: o.discountTotal ?? 0,
+            couponId: o.appliedCouponId || null,
             items: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: l.unitPrice })),
           });
         } catch (firstErr) {
@@ -291,6 +306,8 @@ export const orderSlice = (set, get) => ({
                 customerId: o.customerId,
                 employeeId: o.employeeId ?? get().currentUserId,
                 orderType: o.orderType || 'DINE_IN',
+                discountAmount: o.discountTotal ?? 0,
+                couponId: o.appliedCouponId || null,
                 items: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: l.unitPrice })),
               });
             } else {
@@ -338,8 +355,14 @@ export const orderSlice = (set, get) => ({
       // isLocal flag is set on drafts created by createDraftOrder; fall back to length heuristic
       const isLocal = o.isLocal ?? (orderId.length <= 15);
       if (!isLocal) {
-        // ── Existing DB order: just update its status + payment details ──
-        await orderApi.update(orderId, { status: "PAID", paymentMethod: paymentMethodId, paymentReference: ref });
+        // ── Existing DB order: update status + persist final discount/coupon + payment ──
+        await orderApi.update(orderId, {
+          status: "PAID",
+          paymentMethod: paymentMethodId,
+          paymentReference: ref,
+          discountAmount: o.discountTotal ?? 0,
+          couponId: o.appliedCouponId || null,
+        });
       } else {
         // ── Local draft: create on server as DRAFT, then mark PAID ───────
         const sessionId = o.sessionId ?? get().currentSessionId;
@@ -350,6 +373,8 @@ export const orderSlice = (set, get) => ({
             customerId: o.customerId || null,
             employeeId: o.employeeId ?? get().currentUserId,
             orderType:  o.orderType ?? 'DINE_IN',
+            discountAmount: o.discountTotal ?? 0,
+            couponId: o.appliedCouponId || null,
             items: o.lines.map((l) => ({ productId: l.productId, quantity: l.qty, unitPrice: l.unitPrice })),
           });
           // Now mark it PAID with payment details and sync DB ID/number cleanly
@@ -358,6 +383,8 @@ export const orderSlice = (set, get) => ({
               status:           "PAID",
               paymentMethod:    paymentMethodId,
               paymentReference: ref,
+              discountAmount:   o.discountTotal ?? 0,
+              couponId:         o.appliedCouponId || null,
             });
             set((state) => ({
               orders: state.orders.map((ord) =>
